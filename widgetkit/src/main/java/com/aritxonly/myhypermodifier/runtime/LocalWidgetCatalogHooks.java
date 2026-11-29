@@ -50,7 +50,7 @@ final class LocalWidgetCatalogHooks {
         final AtomicInteger generation = new AtomicInteger();
         final AtomicBoolean failed = new AtomicBoolean();
         final AtomicBoolean deliveryReported = new AtomicBoolean();
-        final Method prepareIcons, iconBody, convertApps, detailLoad, listLoad, resume,
+        final Method prepareIcons, iconBody, convertApps, detailLoad, detailList, detailSuccess, listLoad, resume,
                 intercepted, completion, continuationContext, contextElement, jobActive, parseMetadata, getTargetItem;
         final Class<?> homeRequest, baseContinuation, continuation, wrapperType, detailState, resultFailure;
         final Field requestPage, application, appPackage, appCount, appName, itemType, responseList, responseCode,
@@ -544,9 +544,10 @@ final class LocalWidgetCatalogHooks {
         boolean registered;
         final List<XposedInterface.HookHandle> handles = new ArrayList<>();
         boolean listening;
+        final ClassLoader loader;
 
         Binding(XposedModule module, ClassLoader loader, SharedPreferences preferences) throws Throwable {
-            this.module = module; this.preferences = preferences;
+            this.module = module; this.preferences = preferences; this.loader = loader;
             Class<?> repo = type(loader, ROOT + "business.detail.PickerDetailRepository");
             detailLoad = exactMethod(repo, "getPickerData", 10);
             detailState = type(loader, ROOT + "business.detail.PickerDetailRepository$getPickerData$1");
@@ -602,6 +603,10 @@ final class LocalWidgetCatalogHooks {
                     type(loader, DETAIL + "PickerDetailResponseMaml"), Long.class,
                     type(loader, "miui.drm.DrmManager$DrmResult"));
             wrapperType = type(loader, DETAIL + "PickerDetailResponseWrapper");
+            Class<?> viewModel = type(loader, ROOT + "business.detail.PickerDetailViewModel");
+            detailList = viewModel.getDeclaredMethod("getPickerDetailList", android.os.Bundle.class);
+            detailSuccess = viewModel.getDeclaredMethod("requestPickerDetailDataSuccess", wrapperType, boolean.class);
+            detailSuccess.setAccessible(true);
             localModels = new LocalWidgetCatalogModels(wrapperType, detail, tip);
             responseList = field(wrapperType, "pickerDetailResponses"); responseCode = field(wrapperType, "responseCode");
             wrapperFields = wrapperType.getDeclaredFields();
@@ -629,6 +634,7 @@ final class LocalWidgetCatalogHooks {
         }
 
         void install() {
+            installPinRouting();
             handles.add(module.hook(prepareIcons).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
                 if (!enabled || failed.get()) return chain.proceed();
                 if (!enabled || failed.get()) return chain.proceed();
@@ -737,10 +743,13 @@ final class LocalWidgetCatalogHooks {
             }));
             handles.add(module.hook(detailLoad).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
                 Snapshot data = snapshot;
+                if (enabled && !failed.get() && data == null) {
+                    try { data = load(); } catch (Throwable ignored) { }
+                }
                 String pkg = (String) chain.getArg(1);
+                if (pkg == null || pkg.isEmpty()) return chain.proceed();
                 // Only application overviews: never replace an individual paid/MAML product.
-                if (!enabled || failed.get() || data == null || !data.apps.containsKey(pkg)
-                        || detailState.isInstance(chain.getArg(9)) || !empty(chain.getArg(4))
+                if (!enabled || failed.get() || !empty(chain.getArg(4))
                         || !empty(chain.getArg(5)) || !empty(chain.getArg(7))) return chain.proceed();
                 Object target = chain.getArg(9);
                 int epoch = generation.get();
@@ -759,6 +768,23 @@ final class LocalWidgetCatalogHooks {
                 if (!detailFlow.supports(result)) return result;
                 mergeAndDeliver(pkg, target, result, epoch, delivered);
                 return suspended;
+            }));
+            handles.add(module.hook(detailList).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
+                if (!enabled || failed.get()) return chain.proceed();
+                android.os.Bundle bundle = (android.os.Bundle) chain.getArg(0);
+                if (bundle == null) return chain.proceed();
+                String type = bundle.getString("type");
+                int kind;
+                try { kind = type == null ? 3 : Integer.parseInt(type); }
+                catch (NumberFormatException bad) { return chain.proceed(); }
+                String pkg = bundle.getString("appPackage");
+                if (kind != 3 || pkg == null || pkg.isEmpty() || certifiedPackage(pkg)) return chain.proceed();
+                Object local = details(pkg);
+                List<Object> rows = (List<Object>) responseList.get(local);
+                android.util.Log.i("MyHyperModifier", "pin detail local rows=" + rows.size() + " pkg=" + pkg);
+                if (rows.isEmpty()) return chain.proceed();
+                detailSuccess.invoke(chain.getThisObject(), local, true);
+                return null;
             }));
             handles.add(module.hook(parseMetadata).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
                 Object result = chain.proceed();
@@ -980,9 +1006,11 @@ final class LocalWidgetCatalogHooks {
                     // getPickerData returns Flow<Wrapper>, including its null/error cases.
                     // Rebuild only the verified native flowOf implementation; collect/emit,
                     // suspension and downstream cancellation remain entirely target-owned.
-                    if (enabled && generation.get() == epoch)
-                        result = detailFlow.map(original, value -> value == null || wrapperType.isInstance(value)
-                                ? mergeDetails(pkg, value) : value);
+                    if (enabled && generation.get() == epoch) {
+                        result = original == null ? details(pkg)
+                                : detailFlow.map(original, value -> value == null || wrapperType.isInstance(value)
+                                        ? mergeDetails(pkg, value) : value);
+                    }
                 } catch (Throwable error) { fail(error); }
                 deliver(target, enabled && generation.get() == epoch ? result : original);
             });
@@ -1031,6 +1059,67 @@ final class LocalWidgetCatalogHooks {
             }
             rows.expand(new ArrayList<>(merged.values()));
         }
+        void installPinRouting() {
+            try {
+                Class<?> activity = type(loader, ROOT + "business.home.pages.PickerHomeActivity");
+                Method onCreate = exactMethod(activity, "onCreate", 1);
+                Method onNewIntent = exactMethod(activity, "onNewIntent", 1);
+                handles.add(module.hook(onCreate).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
+                    if (enabled && !failed.get()) routePinDetail((android.app.Activity) chain.getThisObject());
+                    return chain.proceed();
+                }));
+                handles.add(module.hook(onNewIntent).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(chain -> {
+                    if (enabled && !failed.get()) routePinDetail((android.app.Activity) chain.getThisObject());
+                    return chain.proceed();
+                }));
+                android.util.Log.i("MyHyperModifier", "pin routing installed");
+            } catch (Throwable error) {
+                android.util.Log.w("MyHyperModifier", "pin routing unavailable", error);
+            }
+        }
+
+        /** HyperOS pins widgets by opening the assistant's certified detail page, which shows
+         *  "being adapted" for every app outside MIUI's catalogue. Non-system apps go to the
+         *  local catalogue instead, the list this module already pins to the top. */
+        void routePinDetail(android.app.Activity activity) {
+            if (activity == null) return;
+            android.content.Intent intent = activity.getIntent();
+            android.net.Uri data = intent == null ? null : intent.getData();
+            if (data == null || !"widget".equals(data.getScheme()) || !"picker".equals(data.getAuthority())
+                    || !"/detail".equals(data.getPath())) return;
+            String pkg = data.getQueryParameter("packageName");
+            if (pkg == null || pkg.isEmpty() || certified(activity, pkg)) return;
+            // Keep the stock pin URI: the detail repository hook replaces the server's
+            // "not adapted" error wrapper with the local widget rows for this package.
+            android.util.Log.i("MyHyperModifier", "pin detail local pkg=" + pkg);
+        }
+
+        boolean certifiedPackage(String pkg) {
+            if (pkg == null || pkg.startsWith("com.miui.") || pkg.startsWith("com.xiaomi.")) return true;
+            Context app = context.get();
+            if (app == null) return false;
+            try {
+                android.content.pm.ApplicationInfo info = app.getPackageManager().getApplicationInfo(pkg, 0);
+                int flags = android.content.pm.ApplicationInfo.FLAG_SYSTEM
+                        | android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP;
+                return (info.flags & flags) != 0;
+            } catch (android.content.pm.PackageManager.NameNotFoundException gone) {
+                return true;
+            }
+        }
+
+        boolean certified(android.app.Activity activity, String pkg) {
+            if (pkg.startsWith("com.miui.") || pkg.startsWith("com.xiaomi.")) return true;
+            try {
+                android.content.pm.ApplicationInfo info = activity.getPackageManager().getApplicationInfo(pkg, 0);
+                int flags = android.content.pm.ApplicationInfo.FLAG_SYSTEM
+                        | android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP;
+                return (info.flags & flags) != 0;
+            } catch (android.content.pm.PackageManager.NameNotFoundException gone) {
+                return true;
+            }
+        }
+
         void readEnabled() {
             boolean next = preferences.getBoolean("module_hooks_enabled", true)
                     && preferences.getBoolean("widgetkit_catalog_enabled", true);
@@ -1072,6 +1161,7 @@ final class LocalWidgetCatalogHooks {
             return next;
         }
         Object details(String pkg) throws Throwable {
+            if (pkg == null || pkg.isEmpty()) return emptyDetails("");
             Snapshot data = load(); Context app = context.get();
             if (data == null || app == null || !enabled) return emptyDetails(pkg);
             List<AppWidgetProviderInfo> providers = data.apps.getOrDefault(pkg, Collections.emptyList());
@@ -1090,7 +1180,7 @@ final class LocalWidgetCatalogHooks {
                 int style = sizes.select(info.targetCellWidth, info.targetCellHeight, info.minWidth, info.minHeight);
                 if (style == 0) continue;
                 int x = LocalWidgetCatalogSizes.spanX(style), y = LocalWidgetCatalogSizes.spanY(style);
-                String preview = LocalWidgetCatalogPolicy.previewUri(pkg, info.previewImage, info.icon, appInfo.icon);
+                String preview = LocalWidgetCatalogPolicy.previewUri(app, pkg, info);
                 Object widget = widgetConstructor.newInstance(info.provider.getClassName(),
                         info.loadLabel(app.getPackageManager()), "", preview, preview, rows.size(), x, y,
                         Collections.emptyList(), 1, false, null);

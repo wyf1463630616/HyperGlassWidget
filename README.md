@@ -45,6 +45,7 @@ HyperOS 桌面小组件玻璃背景的独立 LSPosed 模块。把原 `HyperModif
 - 底栏：悬浮胶囊三段导航（默认 / 应用 / 组件）+ 独立圆形重启按钮，无下侧阴影
 - 重启作用域：只列桌面与系统界面，后台 `kill -9`
 - 统一自绘开关：蓝色轨道 + 白色正圆点，开在右，带 160ms 过渡
+- 未认证应用的组件 pin：第三方应用触发 `requestPinAppWidget` 时，不再进入负一屏「正在努力适配中」页，而是由 `PickerDetailViewModel` hook 直接注入本地原生组件列表（预览图用 data URI），可正常「添加到桌面」
 
 ## 工作原理
 
@@ -155,3 +156,4 @@ Release 签名从 `signing.local.properties` 读取（参考 `signing.properties
 ## 许可
 
 见 [LICENSE](LICENSE) 与 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+
