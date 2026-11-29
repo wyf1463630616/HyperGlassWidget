@@ -1,0 +1,6 @@
+# Copy to signing.local.properties and fill in to build a signed release.
+# Never commit the real file.
+
+storeFile=/absolute/path/to/release.jks
+keyAlias=your-alias
+signingPassword=your-password

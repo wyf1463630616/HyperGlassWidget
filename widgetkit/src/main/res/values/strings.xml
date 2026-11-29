@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">小组件工具箱</string>
+    <string name="module_description">HyperOS 桌面小组件：玻璃背景、安卓组件列表兼容与本地组件目录</string>
+</resources>
