@@ -1,9 +1,11 @@
 package com.aritxonly.myhypermodifier;
 
 import android.app.Activity;
+import android.app.Dialog;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.text.Editable;
@@ -12,6 +14,8 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowManager;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -695,16 +699,106 @@ public final class WidgetKitSettingsActivity extends Activity {
 
     /** Only the system processes this module hooks are offered; third-party apps are excluded. */
     private void showRestartDialog() {
-        final String[] names = {"桌面（com.miui.home）", "系统界面（com.android.systemui）"};
-        final String[] packages = {"com.miui.home", "com.android.systemui"};
-        final boolean[] checked = {true, true};
-        new android.app.AlertDialog.Builder(this,
-                android.R.style.Theme_DeviceDefault_Light_Dialog_Alert)
-                .setTitle("重启作用域")
-                .setMultiChoiceItems(names, checked, (dialog, which, isChecked) -> checked[which] = isChecked)
-                .setNegativeButton("取消", null)
-                .setPositiveButton("重启", (dialog, which) -> restartScopes(packages, checked))
-                .show();
+        final String[] names = {"桌面", "负一屏", "系统界面"};
+        final String[] packages = {"com.miui.home", "com.miui.personalassistant", "com.android.systemui"};
+        final boolean[] checked = {true, true, true};
+
+        Dialog dialog = new Dialog(this);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(24), dp(22), dp(24), dp(18));
+        GradientDrawable card = new GradientDrawable();
+        card.setColor(Color.WHITE);
+        card.setCornerRadius(dp(22));
+        root.setBackground(card);
+
+        TextView title = new TextView(this);
+        title.setText("重启作用域");
+        title.setTextColor(Color.parseColor("#1B1B1F"));
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        root.addView(title);
+
+        TextView subtitle = new TextView(this);
+        subtitle.setText("勾选需要重新加载模块的进程");
+        subtitle.setTextColor(Color.parseColor("#8A8F99"));
+        subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        subtitle.setPadding(0, dp(4), 0, dp(12));
+        root.addView(subtitle);
+
+        for (int index = 0; index < names.length; index++) {
+            if (index > 0) {
+                View divider = new View(this);
+                divider.setBackgroundColor(Color.parseColor("#EFF1F4"));
+                root.addView(divider, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
+            }
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(0, dp(10), 0, dp(10));
+            TextView label = new TextView(this);
+            label.setText(names[index]);
+            label.setTextColor(Color.parseColor("#1B1B1F"));
+            label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+            row.addView(label, new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            WidgetKitSwitch toggle = new WidgetKitSwitch(this);
+            toggle.setChecked(checked[index], false);
+            final int slot = index;
+            toggle.setOnCheckedChangeListener((view, value) -> checked[slot] = value);
+            row.addView(toggle, new LinearLayout.LayoutParams(dp(42), dp(26)));
+            root.addView(row);
+        }
+
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        actions.setGravity(Gravity.END);
+        actions.setPadding(0, dp(16), 0, 0);
+
+        TextView cancel = new TextView(this);
+        cancel.setText("取消");
+        cancel.setTextColor(Color.parseColor("#6A707A"));
+        cancel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        cancel.setGravity(Gravity.CENTER);
+        cancel.setPadding(dp(18), dp(10), dp(18), dp(10));
+        cancel.setOnClickListener(v -> dialog.dismiss());
+        actions.addView(cancel);
+
+        TextView restart = new TextView(this);
+        restart.setText("重启");
+        restart.setTextColor(Color.WHITE);
+        restart.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        restart.setTypeface(Typeface.DEFAULT_BOLD);
+        restart.setGravity(Gravity.CENTER);
+        restart.setPadding(dp(26), dp(10), dp(26), dp(10));
+        GradientDrawable pill = new GradientDrawable();
+        pill.setColor(Color.parseColor("#2E6BEA"));
+        pill.setCornerRadius(dp(19));
+        restart.setBackground(pill);
+        restart.setOnClickListener(v -> {
+            dialog.dismiss();
+            restartScopes(packages, checked);
+        });
+        LinearLayout.LayoutParams restartParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        restartParams.leftMargin = dp(8);
+        actions.addView(restart, restartParams);
+        root.addView(actions);
+
+        dialog.setContentView(root);
+        Window window = dialog.getWindow();
+        if (window != null) {
+            window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            WindowManager.LayoutParams attributes = window.getAttributes();
+            attributes.dimAmount = 0.4f;
+            attributes.width = Math.round(getResources().getDisplayMetrics().widthPixels * 0.88f);
+            attributes.height = WindowManager.LayoutParams.WRAP_CONTENT;
+            window.setAttributes(attributes);
+        }
+        dialog.show();
     }
 
     private void restartScopes(String[] packages, boolean[] selected) {
@@ -713,13 +807,19 @@ public final class WidgetKitSettingsActivity extends Activity {
             List<String> failed = new ArrayList<>();
             for (int index = 0; index < packages.length; index++) {
                 if (!selected[index]) continue;
+                String packageName = packages[index];
                 try {
-                    Process process = Runtime.getRuntime().exec(new String[]{
-                            "su", "-c", "kill -9 $(pidof " + packages[index] + ")"});
+                    // The assistant runs the picker in a separate :picker process; killing only
+                    // the main process would leave the old Hook active on the widget page.
+                    String command = "kill -9 $(pidof " + packageName + ")";
+                    if ("com.miui.personalassistant".equals(packageName))
+                        command += " $(pidof " + packageName + ":picker)";
+                    command += " 2>/dev/null || true";
+                    Process process = Runtime.getRuntime().exec(new String[]{"su", "-c", command});
                     int code = process.waitFor();
-                    if (code == 0) restarted.add(packages[index]); else failed.add(packages[index]);
+                    if (code == 0) restarted.add(scopeLabel(packageName)); else failed.add(scopeLabel(packageName));
                 } catch (Throwable error) {
-                    failed.add(packages[index]);
+                    failed.add(scopeLabel(packageName));
                 }
             }
             String message;
@@ -729,6 +829,13 @@ public final class WidgetKitSettingsActivity extends Activity {
             runOnUiThread(() -> android.widget.Toast.makeText(this, message,
                     android.widget.Toast.LENGTH_LONG).show());
         }, "widgetkit-restart-scope").start();
+    }
+
+    private String scopeLabel(String packageName) {
+        if ("com.miui.home".equals(packageName)) return "桌面";
+        if ("com.miui.personalassistant".equals(packageName)) return "负一屏";
+        if ("com.android.systemui".equals(packageName)) return "系统界面";
+        return packageName;
     }
 
     private int defaultMaterial() {
