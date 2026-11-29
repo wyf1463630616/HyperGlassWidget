@@ -10,7 +10,7 @@ HyperOS 桌面小组件玻璃背景的独立 LSPosed 模块。把原 `HyperModif
 
 本项目的功能设计与代码来源自上游 Modifier 项目：小组件玻璃的 native hook、规则编码、桌面缓存协议等均移植自该项目的 `widgetglass` 模块，设置页、独立包名与后续改动是在此基础上的拆分与重构。
 
-上游仓库：<https://github.com/wyf1463630616/HyperModifier>
+上游仓库：<https://github.com/AritxOnly/HyperModifier>
 
 如果上游作者有不同意见，请通过仓库 Issue 联系。
 
